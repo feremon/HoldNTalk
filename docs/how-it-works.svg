@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="240" viewBox="0 0 760 240" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+  <title>How HoldNTalk works: hold Fn, speak, release, and the text appears at your cursor</title>
+  <rect width="760" height="240" rx="16" fill="#F1EFFB"/>
+
+  <g fill="#FFFFFF" stroke="#CECBF6">
+    <rect x="40" y="30" width="200" height="180" rx="12"/>
+    <rect x="280" y="30" width="200" height="180" rx="12"/>
+    <rect x="520" y="30" width="200" height="180" rx="12"/>
+  </g>
+
+  <g fill="none" stroke="#7F77DD" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M250 120h18m-6-6l6 6l-6 6"/>
+    <path d="M490 120h18m-6-6l6 6l-6 6"/>
+  </g>
+
+  <!-- 1. Hold Fn: a keycap -->
+  <g transform="translate(85 38) scale(1.1)">
+    <path d="M30 25H70a10 10 0 0 1 10 10V69a10 10 0 0 1-10 10H42a22 22 0 0 1-22-22V35a10 10 0 0 1 10-10z" fill="#3C3489"/>
+    <path d="M30 20H70a10 10 0 0 1 10 10V64a10 10 0 0 1-10 10H42a22 22 0 0 1-22-22V30a10 10 0 0 1 10-10z" fill="#534AB7"/>
+    <text x="50" y="54" text-anchor="middle" font-size="22" font-weight="600" fill="#FFFFFF">fn</text>
+  </g>
+
+  <!-- 2. Speak: a waveform -->
+  <g fill="none" stroke="#534AB7" stroke-width="7" stroke-linecap="round">
+    <path d="M344 84v16"/>
+    <path d="M356 74v36"/>
+    <path d="M368 64v56"/>
+    <path d="M380 58v68"/>
+    <path d="M392 68v48"/>
+    <path d="M404 78v28"/>
+    <path d="M416 86v12"/>
+  </g>
+
+  <!-- 3. Release: text typed into a field -->
+  <rect x="545" y="72" width="150" height="40" rx="8" fill="#F7F6FD" stroke="#AFA9EC"/>
+  <text x="558" y="97" font-size="15" fill="#26215C">Hello world</text>
+  <path d="M645 82v20" stroke="#534AB7" stroke-width="2" stroke-linecap="round"/>
+
+  <g text-anchor="middle">
+    <g font-size="16" font-weight="600" fill="#26215C">
+      <text x="140" y="165">1. Hold Fn</text>
+      <text x="380" y="165">2. Speak</text>
+      <text x="620" y="165">3. Release</text>
+    </g>
+    <g font-size="13" fill="#5F5E5A">
+      <text x="140" y="187">Press and hold the key</text>
+      <text x="380" y="187">Talk naturally</text>
+      <text x="620" y="187">Text appears at your cursor</text>
+    </g>
+  </g>
+</svg>
