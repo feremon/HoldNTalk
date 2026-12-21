@@ -33,7 +33,11 @@ Transcription runs entirely on your Mac using [Whisper](https://github.com/opena
 - macOS 14 or later
 - Xcode, to build it
 
-## Install
+## Download
+
+Grab the latest `HoldNTalk-x.y.z.dmg` from the [Releases page](https://github.com/feremon/HoldNTalk/releases), open it and drag HoldNTalk to Applications. If macOS says it can't verify the app, go to System Settings > Privacy & Security and click **Open Anyway**.
+
+## Build from source
 
 ```bash
 git clone https://github.com/feremon/HoldNTalk.git
@@ -101,6 +105,8 @@ All of these live in `Sources/HoldNTalk/`. The icon source is `Resources/AppIcon
 ## Contributing
 
 Issues and pull requests are welcome. The codebase is deliberately small, so please keep changes focused and dependencies minimal.
+
+Releases are built and published automatically when a version tag is pushed. See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## License
 

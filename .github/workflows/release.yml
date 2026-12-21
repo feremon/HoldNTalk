@@ -1,0 +1,239 @@
+# Builds HoldNTalk, packages a DMG and publishes it as a GitHub Release.
+#
+#   git tag v1.0.0 && git push origin v1.0.0   -> builds and publishes release v1.0.0
+#   Pull requests that touch the build         -> builds an unsigned DMG as a check (no release)
+#   Actions tab > Release > Run workflow       -> builds a DMG you can download (no release)
+#
+# Signing and notarization run only when their secrets exist. See docs/RELEASING.md.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "build.sh"
+      - "make-dmg.sh"
+      - "Package.swift"
+      - "Package.resolved"
+      - "Info.plist"
+      - "Resources/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build DMG
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      # Code signing (optional)
+      MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+      MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+      # Notarization option A: App Store Connect API key (optional)
+      APPSTORE_API_KEY_P8_BASE64: ${{ secrets.APPSTORE_API_KEY_P8_BASE64 }}
+      APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+      APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+      # Notarization option B: Apple ID with an app-specific password (optional)
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Work out version and what to do
+        id: plan
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.]+)?$ ]]; then
+              echo "::error::Tag '$GITHUB_REF_NAME' should look like v1.2.3 or v1.2.3-beta.1"
+              exit 1
+            fi
+            version="${GITHUB_REF_NAME#v}"
+            release=true
+          else
+            version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)"
+            release=false
+          fi
+          # Bundle versions must be numbers only, so drop any "-beta.1" style suffix there.
+          bundle_version="${version%%-*}"
+          prerelease=false
+          [[ "$version" == *-* ]] && prerelease=true
+
+          if [[ "$release" == true ]]; then
+            dmg_name="HoldNTalk-${version}.dmg"
+          else
+            dmg_name="HoldNTalk-${version}-${GITHUB_SHA::7}.dmg"
+          fi
+
+          # Pull requests always build unsigned. Tags and manual runs sign when the secrets exist.
+          sign=false
+          if [[ "$GITHUB_EVENT_NAME" != "pull_request" && -n "$MACOS_CERTIFICATE_P12_BASE64" ]]; then
+            sign=true
+          fi
+          notarize=false
+          if [[ "$sign" == true ]]; then
+            if [[ -n "$APPSTORE_API_KEY_P8_BASE64" && -n "$APPSTORE_API_KEY_ID" && -n "$APPSTORE_API_ISSUER_ID" ]]; then
+              notarize=true
+            elif [[ -n "$APPLE_ID" && -n "$APPLE_APP_SPECIFIC_PASSWORD" && -n "$APPLE_TEAM_ID" ]]; then
+              notarize=true
+            fi
+          fi
+
+          {
+            echo "version=$version"
+            echo "bundle_version=$bundle_version"
+            echo "prerelease=$prerelease"
+            echo "release=$release"
+            echo "dmg=build/$dmg_name"
+            echo "sign=$sign"
+            echo "notarize=$notarize"
+          } >> "$GITHUB_OUTPUT"
+          echo "Version $version | release: $release | sign: $sign | notarize: $notarize"
+
+      - name: Cache Swift packages and build output
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: spm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.resolved') }}
+          restore-keys: spm-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Import signing certificate
+        id: cert
+        if: steps.plan.outputs.sign == 'true'
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(openssl rand -base64 24)"
+          cert="$RUNNER_TEMP/certificate.p12"
+
+          printf '%s' "$MACOS_CERTIFICATE_P12_BASE64" | base64 --decode > "$cert"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$cert" -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm -f "$cert"
+
+          identity="$MACOS_SIGNING_IDENTITY"
+          if [[ -z "$identity" ]]; then
+            identity="$(security find-identity -v -p codesigning "$keychain" \
+              | grep -m1 'Developer ID Application' | sed -E 's/.*"(.+)"$/\1/' || true)"
+          fi
+          if [[ -z "$identity" ]]; then
+            echo "::error::No 'Developer ID Application' certificate found in MACOS_CERTIFICATE_P12_BASE64"
+            exit 1
+          fi
+          echo "Signing as: $identity"
+          echo "identity=$identity" >> "$GITHUB_OUTPUT"
+
+      - name: Build HoldNTalk.app
+        env:
+          VERSION: ${{ steps.plan.outputs.bundle_version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+          SIGN_IDENTITY: ${{ steps.cert.outputs.identity }}
+        run: ./build.sh
+
+      - name: Package DMG
+        env:
+          SIGN_IDENTITY: ${{ steps.cert.outputs.identity }}
+        run: ./make-dmg.sh "${{ steps.plan.outputs.dmg }}"
+
+      - name: Notarize and staple DMG
+        if: steps.plan.outputs.notarize == 'true'
+        env:
+          DMG: ${{ steps.plan.outputs.dmg }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$APPSTORE_API_KEY_P8_BASE64" ]]; then
+            key="$RUNNER_TEMP/AuthKey.p8"
+            printf '%s' "$APPSTORE_API_KEY_P8_BASE64" | base64 --decode > "$key"
+            auth=(--key "$key" --key-id "$APPSTORE_API_KEY_ID" --issuer "$APPSTORE_API_ISSUER_ID")
+          else
+            auth=(--apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID")
+          fi
+
+          result="$(xcrun notarytool submit "$DMG" "${auth[@]}" --wait --timeout 30m --output-format json)"
+          echo "$result"
+          status="$(jq -r '.status' <<< "$result")"
+          if [[ "$status" != "Accepted" ]]; then
+            id="$(jq -r '.id' <<< "$result")"
+            echo "::error::Notarization finished with status '$status'. Apple's log follows."
+            xcrun notarytool log "$id" "${auth[@]}" || true
+            exit 1
+          fi
+
+          xcrun stapler staple "$DMG"
+          xcrun stapler validate "$DMG"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
+          rm -f "$RUNNER_TEMP/AuthKey.p8"
+
+      - name: Write checksum
+        id: checksum
+        env:
+          DMG: ${{ steps.plan.outputs.dmg }}
+        run: |
+          set -euo pipefail
+          (cd "$(dirname "$DMG")" && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
+          cat "$DMG.sha256"
+
+      - name: Upload DMG as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HoldNTalk-${{ steps.plan.outputs.version }}
+          path: |
+            ${{ steps.plan.outputs.dmg }}
+            ${{ steps.plan.outputs.dmg }}.sha256
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: steps.plan.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DMG: ${{ steps.plan.outputs.dmg }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          PRERELEASE: ${{ steps.plan.outputs.prerelease }}
+          SIGNED: ${{ steps.plan.outputs.sign }}
+          NOTARIZED: ${{ steps.plan.outputs.notarize }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+
+          if [[ "$NOTARIZED" == "true" ]]; then
+            install_note="Download the DMG, open it and drag HoldNTalk to Applications."
+          else
+            install_note="This build is not notarized by Apple, so macOS blocks it the first time. After dragging HoldNTalk to Applications and trying to open it, go to System Settings > Privacy & Security and click **Open Anyway**."
+          fi
+          notes_file="$RUNNER_TEMP/notes.md"
+          printf '## Install\n\n%s\n\nRequires an Apple Silicon Mac with macOS 14 or later.\n' "$install_note" > "$notes_file"
+
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "Release $tag exists, replacing its files."
+            gh release upload "$tag" "$DMG" "$DMG.sha256" --clobber
+          else
+            flags=()
+            [[ "$PRERELEASE" == "true" ]] && flags+=(--prerelease)
+            gh release create "$tag" "$DMG" "$DMG.sha256" \
+              --verify-tag \
+              --title "HoldNTalk $VERSION" \
+              --notes-file "$notes_file" \
+              --generate-notes \
+              ${flags[@]+"${flags[@]}"}
+          fi
+
+      - name: Remove signing keychain
+        if: always() && steps.cert.outcome == 'success'
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
